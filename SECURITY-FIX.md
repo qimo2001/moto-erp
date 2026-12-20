@@ -49,11 +49,11 @@ Supabase → SQL Editor에서 `supabase/enable_rls.sql` 실행 → 마지막 결
 - Firebase 콘솔에서 웹 API 키의 사용 도메인을 `moto-erp.vercel.app`으로 제한.
 - Supabase → Logs → API에서 외부 접근 흔적 확인 (신분증 데이터 포함 여부에 따라 개인정보 유출 신고 의무 검토).
 
-## 기존 Vercel 계정에 로그인할 수 없는 경우 (2026-12 실제 진행 경로)
+## (대안) 기존 Vercel 계정에 로그인할 수 없는 경우
 
 기존 계정 대신 **새 Vercel 계정**에 새 프로젝트로 배포하고, 예전 주소는 DB를 잠가서 무력화합니다.
 
-0. (완료) `id_cards`만 먼저 RLS 활성화 — 주민등록번호 보호
+0. `id_cards`만 먼저 RLS 활성화 — 주민등록번호 보호 (2026-12-20 완료)
 1. 새 Vercel 계정 생성 → Add New → Project → GitHub `qimo2001/moto-erp` 가져오기
 2. 새 프로젝트 환경변수: `SUPABASE_SERVICE_ROLE_KEY`, `ANTHROPIC_API_KEY`(**새로 발급한 키**) — Production·Preview 모두
 3. 새 프로젝트에서 이 브랜치의 미리보기 배포 확인 (Firebase 승인 도메인에 새 주소 추가)
