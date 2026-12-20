@@ -1,18 +1,22 @@
+import { requireUser, sendError } from './_lib/auth.js';
+
 export const config = { api: { bodyParser: { sizeLimit: '10mb' } } };
 
+// 로그인한 활성 직원만 호출 가능 (외부에서 Anthropic API 키를 쓰지 못하게 차단)
 export default async function handler(req, res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-
-  if (req.method === 'OPTIONS') return res.status(200).end();
+  if (req.method !== 'POST') return res.status(405).json({ error: 'POST만 허용됩니다.' });
+  try {
+    await requireUser(req);
+  } catch (e) {
+    return sendError(res, e);
+  }
 
   try {
-    const { image, mediaType, prompt } = req.body;
+    const { image, mediaType, prompt } = req.body || {};
+    if (!image || !prompt) return res.status(400).json({ error: '이미지와 요청 내용이 필요합니다.' });
 
     const apiKey = process.env.ANTHROPIC_API_KEY;
-    
-    console.log('API Key exists:', !!apiKey, apiKey ? apiKey.slice(0,10) : 'NONE');
+    if (!apiKey) return res.status(500).json({ error: '서버 설정 오류: ANTHROPIC_API_KEY 환경변수가 없습니다.' });
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -35,7 +39,7 @@ export default async function handler(req, res) {
     });
 
     const rawText = await response.text();
-    console.log('Anthropic status:', response.status, rawText.slice(0,100));
+    if (!response.ok) console.error('Anthropic status:', response.status);
 
     try {
       const data = JSON.parse(rawText);

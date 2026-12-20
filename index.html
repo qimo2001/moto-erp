@@ -552,16 +552,9 @@ async function signInWithGoogle(){
 }
 
 async function loadUserPerm(email){
-  try{
-    // _SB_URL/_SB_KEY는 아래 SUPABASE 설정에서 정의됨 - 여기선 하드코딩
-    const sbUrl='https://zunzruhwhypfiayaiytl.supabase.co';
-    const sbKey='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp1bnpydWh3aHlwZmlheWFpeXRsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4Nzc0MDUsImV4cCI6MjA5NTQ1MzQwNX0.9KwPUhs1Re1VoP-1TPcoG8MZwBAzNTq4Uhp9MefK46o';
-    const res=await fetch(`${sbUrl}/rest/v1/erp_users?email=eq.${encodeURIComponent(email)}&select=*`,{
-      headers:{'apikey':sbKey,'Authorization':'Bearer '+sbKey}
-    });
-    const data=await res.json();
-    return data&&data.length?data[0]:null;
-  }catch(e){ console.error('권한 로드 실패:',e); return null; }
+  // 서버가 Firebase 토큰을 검증하고 erp_users에서 권한을 찾아 돌려줌 (email 인자는 호환용, 사용 안 함)
+  try{ return await apiDb('me'); }
+  catch(e){ console.error('권한 로드 실패:',e.message); return null; }
 }
 
 function onLoginSuccess(user, perm){
@@ -615,23 +608,27 @@ auth.onAuthStateChanged(async(user)=>{
 // ── 이미지 저장: Cloudinary ──
 
 // ── Supabase DB 설정 ──
-// SB constants moved to _SB_URL/_SB_KEY
+// DB 접근은 /api/db 경유 (브라우저에 DB 키 없음)
 // DB: pure fetch mode
 
 // ── DB 헬퍼 (순수 fetch 방식) ──
-const _SB_URL = 'https://zunzruhwhypfiayaiytl.supabase.co';
-const _SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp1bnpydWh3aHlwZmlheWFpeXRsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk4Nzc0MDUsImV4cCI6MjA5NTQ1MzQwNX0.9KwPUhs1Re1VoP-1TPcoG8MZwBAzNTq4Uhp9MefK46o';
-function _sbHeaders(extra){
-  return {'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json',...(extra||{})  };
+// Supabase 직접 호출 제거: 모든 DB 요청은 /api/db(서버)가 로그인 토큰을 확인한 뒤 처리
+async function apiFetch(url,init){
+  const u=auth.currentUser;
+  if(!u) throw new Error('로그인이 필요합니다.');
+  const token=await u.getIdToken();
+  const headers={...((init&&init.headers)||{}),'Authorization':'Bearer '+token};
+  return fetch(url,{...(init||{}),headers});
+}
+async function apiDb(op,table,id,row){
+  const res=await apiFetch('/api/db',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op,table,id,row})});
+  let data=null; try{ data=await res.json(); }catch(_){}
+  if(!res.ok) throw new Error((data&&data.error)||('요청 실패 ('+res.status+')'));
+  return data;
 }
 async function dbLoad(table){
-  try{
-    const res = await fetch(`${_SB_URL}/rest/v1/${table}?select=*&order=created_at.desc`,{
-      headers: _sbHeaders({'Prefer':'return=representation'})
-    });
-    if(!res.ok){ const e=await res.text(); console.error('load',table,e); return null; }
-    return await res.json();
-  }catch(e){ console.error('load',table,e.message); return null; }
+  try{ return await apiDb('load',table); }
+  catch(e){ console.error('load',table,e.message); return null; }
 }
 async function dbInsert(table,row){
   try{
@@ -644,13 +641,9 @@ async function dbInsert(table,row){
         cleanRow[k]=(v===undefined)?null:v;
       }
     }
-    const res = await fetch(`${_SB_URL}/rest/v1/${table}`,{
-      method:'POST',
-      headers: _sbHeaders({'Prefer':'return=minimal'}),
-      body: JSON.stringify(cleanRow)
-    });
-    if(!res.ok){
-      const e=await res.text();
+    try{ await apiDb('insert',table,null,cleanRow); }
+    catch(err){
+      const e=err.message||String(err);
       console.error('❌ insert ['+table+']:', e);
       console.error('payload:', JSON.stringify(cleanRow,null,2));
       alert('저장 실패 ('+table+'): '+e.slice(0,200));
@@ -670,23 +663,16 @@ async function dbUpdate(table,id,row){
     for(const[k,v] of Object.entries(row)){
       cleanRow[k]=(v===undefined)?null:v;
     }
-    const res = await fetch(`${_SB_URL}/rest/v1/${table}?id=eq.${id}`,{
-      method:'PATCH',
-      headers: _sbHeaders({'Prefer':'return=minimal'}),
-      body: JSON.stringify(cleanRow)
-    });
-    if(!res.ok){const e=await res.text(); console.error('❌ update ['+table+']:', e); return false;}
+    try{ await apiDb('update',table,id,cleanRow); }
+    catch(err){ console.error('❌ update ['+table+']:', err.message); return false; }
     if(table!=='audit_logs') addAuditLog('update',table,id,(TABLE_LABELS[table]||table)+' 수정');
     return true;
   }catch(e){console.error('update',table,e.message);return false;}
 }
 async function dbDelete(table,id){
   try{
-    const res = await fetch(`${_SB_URL}/rest/v1/${table}?id=eq.${id}`,{
-      method:'DELETE',
-      headers: _sbHeaders()
-    });
-    if(!res.ok){ const e=await res.text(); console.error('delete',table,e); return false; }
+    try{ await apiDb('delete',table,id); }
+    catch(err){ console.error('delete',table,err.message); return false; }
     if(table!=='audit_logs') addAuditLog('delete',table,id,(TABLE_LABELS[table]||table)+' 삭제');
     return true;
   }catch(e){ console.error('delete',table,e.message); return false; }
@@ -2959,25 +2945,12 @@ async function delServicePrice(id){
 }
 async function saveMechanicsToDB(){
   try{
-    const check=await fetch(`${_SB_URL}/rest/v1/erp_users?id=eq.system-mechanics&select=id`,{
-      headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY}
-    });
-    const exists=await check.json();
+    const users=await apiDb('load','erp_users');
+    const exists=(users||[]).some(u=>u.id==='system-mechanics');
     const payload={id:'system-mechanics',name:'__mechanics__',email:'system@mechanics',
       role:'system',allowed_menus:S.mechanics,can_add:[],can_edit:[],can_delete:[],is_active:true};
-    if(exists&&exists.length>0){
-      await fetch(`${_SB_URL}/rest/v1/erp_users?id=eq.system-mechanics`,{
-        method:'PATCH',
-        headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},
-        body:JSON.stringify(payload)
-      });
-    }else{
-      await fetch(`${_SB_URL}/rest/v1/erp_users`,{
-        method:'POST',
-        headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},
-        body:JSON.stringify(payload)
-      });
-    }
+    if(exists) await apiDb('update','erp_users','system-mechanics',payload);
+    else await apiDb('insert','erp_users',null,payload);
     console.log('담당자 저장 완료:', S.mechanics);
   }catch(e){console.warn('mechanics 저장 실패:',e);}
 }
@@ -3074,7 +3047,7 @@ async function scanIdCard(input){
       r.readAsDataURL(compressed);
     });
 
-    const res=await fetch('/api/ocr',{
+    const res=await apiFetch('/api/ocr',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
@@ -3247,7 +3220,7 @@ async function scanIdCardForModal(input){
       r.readAsDataURL(compressed);
     });
 
-    const res=await fetch('/api/ocr',{
+    const res=await apiFetch('/api/ocr',{
       method:'POST',
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({
@@ -3604,7 +3577,7 @@ async function scanIdCardLease(input){
     const compressed=await compressImage(file,1600,0.95);
     try{const pu=await uploadPhoto(compressed,'id-cards');if(pu)window._lsIdCardPhotoUrl=pu;}catch(e){console.warn(e);}
     const base64=await new Promise(resolve=>{const r2=new FileReader();r2.onload=e=>resolve(e.target.result.split(',')[1]);r2.readAsDataURL(compressed);});
-    const res=await fetch('/api/ocr',{method:'POST',headers:{'Content-Type':'application/json'},
+    const res=await apiFetch('/api/ocr',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({image:base64,mediaType:'image/jpeg',
         prompt:'한국 주민등록증 또는 운전면허증. JSON으로만: {"name":"","rrn":"000000-0000000","address":"","licenseNo":"","birthDate":""}'
       })
@@ -4373,11 +4346,11 @@ async function saveUser(editId){
   const can_delete=[...document.querySelectorAll('.can_delete-chk:checked')].map(e=>e.value);
   const obj={email,name,role,allowed_menus,can_add,can_edit,can_delete,is_active:true};
   if(editId){
-    const res=await fetch(`${_SB_URL}/rest/v1/erp_users?id=eq.${editId}`,{method:'PATCH',headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify(obj)});
+    try{ await apiDb('update','erp_users',editId,obj); }catch(e){ alert('저장 실패: '+e.message); return; }
     if(S._erpUsers){const u=S._erpUsers.find(x=>x.id===editId);if(u)Object.assign(u,obj);}
   }else{
     const newId2='usr-'+Date.now();
-    const res=await fetch(`${_SB_URL}/rest/v1/erp_users`,{method:'POST',headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({id:newId2,...obj})});
+    try{ await apiDb('insert','erp_users',null,{id:newId2,...obj}); }catch(e){ alert('저장 실패: '+e.message); return; }
     if(!S._erpUsers)S._erpUsers=[];
     S._erpUsers.push({id:newId2,...obj});
   }
@@ -4385,14 +4358,14 @@ async function saveUser(editId){
 }
 
 async function toggleUserActive(id,active){
-  await fetch(`${_SB_URL}/rest/v1/erp_users?id=eq.${id}`,{method:'PATCH',headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},body:JSON.stringify({is_active:active})});
+  try{ await apiDb('update','erp_users',id,{is_active:active}); }catch(e){ alert('변경 실패: '+e.message); return; }
   if(S._erpUsers){const u=S._erpUsers.find(x=>x.id===id);if(u)u.is_active=active;}
   ren();
 }
 
 async function deleteUser(id){
   if(!confirm('사용자를 삭제하시겠습니까?'))return;
-  await fetch(`${_SB_URL}/rest/v1/erp_users?id=eq.${id}`,{method:'DELETE',headers:{'apikey':_SB_KEY,'Authorization':'Bearer '+_SB_KEY}});
+  try{ await apiDb('delete','erp_users',id); }catch(e){ alert('삭제 실패: '+e.message); return; }
   if(S._erpUsers)S._erpUsers=S._erpUsers.filter(x=>x.id!==id);
   ren();
 }
